@@ -4,9 +4,18 @@ require("dotenv").config({ path: require('path').join(__dirname, '.env') });
 const bodyParser = require("body-parser");
 const sequelize = require("./config/db");
 const app = express();
-const PORT = parseInt(process.env.PORT || '4528', 10);
+const PORT = parseInt(process.env.PORT || '8080', 10);
 const HOST = "0.0.0.0";
 
+// Process error handling
+process.on('uncaughtException', (error) => {
+  console.error('❌ Uncaught Exception:', error);
+  console.error('Stack:', error.stack);
+});
+
+process.on('unhandledRejection', (reason, promise) => {
+  console.error('❌ Unhandled Rejection at:', promise, 'reason:', reason);
+});
 
 if (!process.env.DATABASE_URL) {
   console.error("❌ DATABASE_URL is missing");
@@ -23,7 +32,22 @@ app.use(express.json());
 app.use(bodyParser.json());
 
 app.get("/healthz", (req, res) => {
-  res.status(200).send({ status: "ok" });
+  res.status(200).send({ 
+    status: "ok", 
+    timestamp: new Date().toISOString(),
+    uptime: process.uptime(),
+    memory: process.memoryUsage(),
+    pid: process.pid
+  });
+});
+
+// Add error handling middleware
+app.use((error, req, res, next) => {
+  console.error('❌ Express Error:', error);
+  res.status(500).json({ 
+    error: 'Internal Server Error',
+    message: process.env.NODE_ENV === 'development' ? error.message : 'Something went wrong'
+  });
 });
 
 // Routers
@@ -64,14 +88,48 @@ app.use("/api/webhook", require("./Routers/WebhookRoutes"));
 
 const server = app.listen(PORT, HOST, () => {
   console.log(`✅ Server is listening on http://${HOST}:${PORT}`);
+  console.log(`🚀 Environment: ${process.env.NODE_ENV || 'development'}`);
+  console.log(`📊 Process ID: ${process.pid}`);
+});
+
+// Keep the server alive
+server.keepAliveTimeout = 120000; // 2 minutes
+server.headersTimeout = 120000; // 2 minutes
+
+// Prevent the process from exiting
+process.stdin.resume();
+
+// Graceful shutdown
+process.on('SIGTERM', () => {
+  console.log('🔄 SIGTERM received, shutting down gracefully');
+  server.close(() => {
+    console.log('✅ Server closed');
+    process.exit(0);
+  });
+});
+
+process.on('SIGINT', () => {
+  console.log('🔄 SIGINT received, shutting down gracefully');
+  server.close(() => {
+    console.log('✅ Server closed');
+    process.exit(0);
+  });
 });
 
 (async () => {
   try {
     await sequelize.authenticate();
     console.log("✅ Database connection established successfully.");
+    
+    // Test database with a simple query
+    await sequelize.query('SELECT 1+1 as result');
+    console.log("✅ Database query test passed.");
+    console.log("🚀 Server is ready to accept connections!");
+    console.log("📱 Press Ctrl+C to stop the server");
+    
   } catch (err) {
     console.error("❌ Unable to connect to the database:", err.message || err);
+    console.error("❌ Database connection failed, server will continue but may not work properly");
   }
 })();
 
