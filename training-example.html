@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Training Videos</title>
+    <style>
+        .video-container { margin: 20px 0; }
+        .video-status { color: green; font-weight: bold; }
+        .locked { opacity: 0.5; pointer-events: none; }
+        .progress { margin: 20px 0; padding: 10px; background: #f0f0f0; }
+    </style>
+</head>
+<body>
+    <div id="app">
+        <div class="progress">
+            <h3>Training Progress: <span id="progress">0</span>/3</h3>
+            <div id="dashboard-status"></div>
+        </div>
+        <div id="videos"></div>
+    </div>
+
+    <script>
+        const API_BASE = 'http://localhost:4528/api';
+        let agentEmail = localStorage.getItem('agentEmail'); // Set after agent login
+
+        async function loadVideos() {
+            try {
+                const response = await fetch(`${API_BASE}/training/videos`, {
+                    headers: { 'email': agentEmail }
+                });
+                const data = await response.json();
+                
+                document.getElementById('progress').textContent = data.progress;
+                document.getElementById('dashboard-status').innerHTML = 
+                    data.dashboardUnlocked ? 
+                    '<span style="color: green;">✅ Dashboard Unlocked!</span>' : 
+                    '<span style="color: red;">🔒 Complete all videos to unlock dashboard</span>';
+                
+                renderVideos(data.videos);
+            } catch (error) {
+                console.error('Failed to load videos:', error);
+            }
+        }
+
+        function renderVideos(videos) {
+            const container = document.getElementById('videos');
+            container.innerHTML = videos.map((video, index) => `
+                <div class="video-container">
+                    <h4>${video.title} ${video.watched ? '✅' : '⏳'}</h4>
+                    <video 
+                        width="640" 
+                        height="360" 
+                        controls 
+                        data-video-index="${index}"
+                        ${video.watched ? 'class="watched"' : ''}
+                    >
+                        <source src="${video.url}" type="video/mp4">
+                        Your browser does not support the video tag.
+                    </video>
+                </div>
+            `).join('');
+
+            // Add event listeners for video completion
+            document.querySelectorAll('video').forEach(video => {
+                video.addEventListener('ended', handleVideoEnd);
+            });
+        }
+
+        async function handleVideoEnd(event) {
+            const videoIndex = parseInt(event.target.dataset.videoIndex);
+            
+            try {
+                const response = await fetch(`${API_BASE}/training/video-complete`, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'email': agentEmail
+                    },
+                    body: JSON.stringify({ videoIndex })
+                });
+                
+                const result = await response.json();
+                
+                if (result.dashboardUnlocked) {
+                    alert('🎉 Congratulations! You have unlocked the dashboard!');
+                }
+                
+                loadVideos(); // Refresh the UI
+            } catch (error) {
+                console.error('Failed to mark video as complete:', error);
+            }
+        }
+
+        // Load videos on page load
+        if (agentEmail) {
+            loadVideos();
+        } else {
+            document.getElementById('app').innerHTML = '<p>Please login as agent first</p>';
+        }
+    </script>
+</body>
+</html>
