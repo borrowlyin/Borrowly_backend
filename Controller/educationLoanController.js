@@ -6,10 +6,11 @@ const { loansignedupurl } = require("../utils/GCP/loanurlgeneration");
 const crypto = require("crypto");
 const { Op } = require("sequelize");
 const Razorpay = require('razorpay');
+const { createReferralEntry } = require("../utils/Helder/createReferralEntry");
 
 const razorpayInstance = new Razorpay({
-  key_id: process.env.RAZORPAYX_API_KEY,
-  key_secret: process.env.RAZORPAYX_SECRET_KEY,
+  key_id: process.env.RAZORPAY_KEY_ID,
+  key_secret: process.env.RAZORPAY_KEY_SECRET,
 });
 
 exports.getDocumentSignedUrls = async (req, res) => {
@@ -195,6 +196,12 @@ exports.createEducationLoan = async (req, res) => {
       ord_id: order.id,
       payment_status: 'pending'
     });
+    
+    console.log('📝 Education Loan created with ID:', newLoan.id);
+    console.log('📝 Referral code in data:', data.referralcode || data.referralCode);
+    
+    // Create referral entry immediately
+    await createReferralEntry(data, newLoan.id, 'EDUCATION');
 
     res.status(201).json({ 
       message: "Education loan created", 
@@ -439,7 +446,7 @@ exports.verifyEducationLoanPayment = async (req, res) => {
     
     const body = razorpay_order_id + '|' + razorpay_payment_id;
     const expectedSignature = crypto
-      .createHmac('sha256', process.env.RAZORPAYX_SECRET_KEY)
+      .createHmac('sha256', process.env.RAZORPAY_KEY_SECRET)
       .update(body)
       .digest('hex');
 

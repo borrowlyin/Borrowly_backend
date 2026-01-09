@@ -2,7 +2,6 @@ const express = require("express");
 const router = express.Router();
 const homeLoanController = require("../Controller/HomeLoanController");
 
-
 router.post("/", homeLoanController.createHomeLoan);
 router.get("/", homeLoanController.getAllHomeLoans);
 

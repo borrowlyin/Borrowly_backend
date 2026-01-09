@@ -281,3 +281,177 @@ exports.getAllAdmins = async (req, res) => {
     res.status(500).json({ message: "Server error" });
   }
 };
+
+// Enhanced Loan Approval Flow
+const LoanBankAssignment = require("../Model/LoanBankAssignment");
+const BankDetails = require("../Model/BankDetails");
+const { v4: uuidv4 } = require("uuid");
+
+exports.assignBank = async (req, res) => {
+  try {
+    const { loan_id, loan_type, bank_id } = req.body;
+
+    if (!loan_id || !loan_type || !bank_id) {
+      return res.status(400).json({ message: "loan_id, loan_type, and bank_id are required" });
+    }
+
+    // Check if bank exists
+    const bank = await BankDetails.findOne({ where: { bank_id } });
+    if (!bank) {
+      return res.status(404).json({ message: "Bank not found" });
+    }
+
+    // Check if assignment already exists
+    const existingAssignment = await LoanBankAssignment.findOne({
+      where: { loan_id, loan_type, bank_id }
+    });
+
+    if (existingAssignment) {
+      return res.status(409).json({ message: "Bank already assigned to this loan" });
+    }
+
+    // Create assignment
+    const assignment = await LoanBankAssignment.create({
+      id: uuidv4(),
+      loan_id,
+      loan_type,
+      bank_id,
+      bank_status: "pending",
+      is_manual_entry: false
+    });
+
+    res.status(201).json({
+      message: "Bank assigned successfully",
+      assignment: {
+        id: assignment.id,
+        bank_name: bank.bankname,
+        ifsc_code: bank.ifsccode,
+        branch: bank.branchname
+      }
+    });
+  } catch (err) {
+    console.error("Error assigning bank:", err);
+    res.status(500).json({ message: "Server error" });
+  }
+};
+
+exports.approveLoan = async (req, res) => {
+  try {
+    const { loan_id, loan_type } = req.body;
+    const { bank_id, manual_bank_details } = req.body;
+
+    if (!loan_id || !loan_type) {
+      return res.status(400).json({ message: "loan_id and loan_type are required" });
+    }
+
+    let assignment;
+
+    // Check if using dropdown bank or manual entry
+    if (bank_id) {
+      // Using dropdown bank
+      const bank = await BankDetails.findOne({ where: { bank_id } });
+      if (!bank) {
+        return res.status(404).json({ message: "Selected bank not found" });
+      }
+
+      // Find or create assignment
+      assignment = await LoanBankAssignment.findOne({
+        where: { loan_id, loan_type, bank_id }
+      });
+
+      if (!assignment) {
+        assignment = await LoanBankAssignment.create({
+          id: uuidv4(),
+          loan_id,
+          loan_type,
+          bank_id,
+          bank_status: "approved",
+          is_manual_entry: false
+        });
+      } else {
+        await assignment.update({ bank_status: "approved" });
+      }
+    } else if (manual_bank_details) {
+      // Using manual bank entry
+      const { bank_name, ifsc_code, branch, account_number } = manual_bank_details;
+      
+      if (!bank_name || !ifsc_code || !branch) {
+        return res.status(400).json({ 
+          message: "Manual bank details must include bank_name, ifsc_code, and branch" 
+        });
+      }
+
+      // Create assignment with manual bank details
+      assignment = await LoanBankAssignment.create({
+        id: uuidv4(),
+        loan_id,
+        loan_type,
+        bank_id: uuidv4(), // Generate dummy bank_id for manual entry
+        bank_status: "approved",
+        is_manual_entry: true,
+        manual_bank_name: bank_name,
+        manual_ifsc_code: ifsc_code,
+        manual_branch: branch,
+        manual_account_number: account_number || null
+      });
+    } else {
+      return res.status(400).json({ 
+        message: "Either bank_id or manual_bank_details must be provided" 
+      });
+    }
+
+    res.status(200).json({
+      message: "Loan approved successfully",
+      assignment_id: assignment.id,
+      bank_status: assignment.bank_status
+    });
+  } catch (err) {
+    console.error("Error approving loan:", err);
+    res.status(500).json({ message: "Server error" });
+  }
+};
+
+exports.rejectLoan = async (req, res) => {
+  try {
+    const { loan_id, loan_type, rejection_reason } = req.body;
+
+    if (!loan_id || !loan_type || !rejection_reason) {
+      return res.status(400).json({ 
+        message: "loan_id, loan_type, and rejection_reason are required" 
+      });
+    }
+
+    // Find existing assignment or create new one for rejection
+    let assignment = await LoanBankAssignment.findOne({
+      where: { loan_id, loan_type }
+    });
+
+    if (assignment) {
+      await assignment.update({
+        bank_status: "rejected",
+        rejection_reason
+      });
+    } else {
+      // Create new assignment for rejection
+      assignment = await LoanBankAssignment.create({
+        id: uuidv4(),
+        loan_id,
+        loan_type,
+        bank_id: uuidv4(), // Dummy bank_id for rejection
+        bank_status: "rejected",
+        rejection_reason,
+        is_manual_entry: false
+      });
+    }
+
+    res.status(200).json({
+      message: "Loan rejected successfully",
+      assignment_id: assignment.id,
+      bank_status: assignment.bank_status,
+      rejection_reason: assignment.rejection_reason
+    });
+  } catch (err) {
+    console.error("Error rejecting loan:", err);
+    res.status(500).json({ message: "Server error" });
+  }
+};

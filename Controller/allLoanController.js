@@ -9,6 +9,7 @@ const LoanBankAssignment = require("../Model/LoanBankAssignment");
 const BankDetails = require("../Model/BankDetails");
 const sequelize = require("../config/db");
 const Payment = require("../Model/Payment");
+const { updateLoanStatus: triggerCommission } = require('./referralController');
 const tableMappings = {
   personal_loans: PersonalLoan,
   home_loans: HomeLoan,
@@ -247,9 +248,116 @@ const updateLoanStatus = async (req, res) => {
       return res.status(404).json({ success: false, message: "Loan not found" });
     }
 
+    // Update loan status
     loan.status = status;
     if (reason) loan.reason = reason;
     await loan.save();
+
+    // If status is 'disbursed', trigger commission calculation (exclude insurance loans)
+    const referralCode = loan.referralcode || loan.guide_code;
+    if (status === 'disbursed' && referralCode && table !== 'insurance_loans') {
+      try {
+        // Get loan amount from the loan data with proper parsing for each type
+        let loanAmount = 0;
+        
+        if (table === 'personal_loans') {
+          const amountStr = loan.desiredloanamount || loan.businessdesiredloanamount || '0';
+          loanAmount = parseAmountString(amountStr);
+        } else if (table === 'business_loans') {
+          const amountStr = loan.desiredloanamount || '0';
+          loanAmount = parseAmountString(amountStr);
+        } else if (table === 'vehicle_loans') {
+          const amountStr = loan.desiredloanamount || loan.loanamountrequired || '0';
+          loanAmount = parseAmountString(amountStr);
+        } else if (table === 'education_loans') {
+          const amountStr = loan.totalloanrequired || '0';
+          loanAmount = parseAmountString(amountStr);
+        } else if (table === 'gold_loans') {
+          const amountStr = loan.loan_amount || '0';
+          loanAmount = parseAmountString(amountStr);
+        } else if (table === 'home_loans') {
+          const amountStr = loan.desiredloanamount || '0';
+          loanAmount = parseAmountString(amountStr);
+        } else {
+          loanAmount = parseFloat(loan.desiredloanamount || 0);
+        }
+        
+        // Helper function to parse amount strings
+        function parseAmountString(amountStr) {
+          if (typeof amountStr === 'string') {
+            const str = amountStr.toLowerCase();
+            
+            // Handle "Below ₹X Lacs" format
+            if (str.includes('below') && str.includes('lac')) {
+              const match = str.match(/below\s*₹?(\d+)\s*lacs?/i);
+              if (match) {
+                return parseInt(match[1]) * 100000 * 0.75; // Use 75% of the limit
+              }
+            }
+            
+            // Handle "₹X Lacs - ₹Y Lacs" format
+            if (str.includes('₹') && str.includes('lac')) {
+              const match = str.match(/₹(\d+)\s*lacs?\s*-\s*₹(\d+)\s*lacs?/i);
+              if (match) {
+                const minAmount = parseInt(match[1]) * 100000;
+                const maxAmount = parseInt(match[2]) * 100000;
+                return (minAmount + maxAmount) / 2;
+              }
+            }
+            
+            // Handle "X-Y Lakh" format
+            if (str.includes('lakh')) {
+              const match = str.match(/(\d+)(?:-(\d+))?\s*lakh/i);
+              if (match) {
+                const minAmount = parseInt(match[1]) * 100000;
+                const maxAmount = match[2] ? parseInt(match[2]) * 100000 : minAmount;
+                return (minAmount + maxAmount) / 2;
+              }
+            }
+            
+            // Handle "X-Y Crore" format
+            if (str.includes('crore')) {
+              const match = str.match(/(\d+)(?:-(\d+))?\s*crore/i);
+              if (match) {
+                const minAmount = parseInt(match[1]) * 10000000;
+                const maxAmount = match[2] ? parseInt(match[2]) * 10000000 : minAmount;
+                return (minAmount + maxAmount) / 2;
+              }
+            }
+          }
+          return parseFloat(amountStr) || 0;
+        }
+
+        // Only process if loan amount is valid
+        if (loanAmount > 0) {
+          // Trigger commission calculation via existing referral system
+          const commissionReq = {
+            body: {
+              loan_id: id,
+              status: 'disbursed',
+              loan_amount: loanAmount
+            }
+          };
+          
+          const commissionRes = {
+            status: (code) => ({ json: (data) => console.log(`Commission response ${code}:`, data) }),
+            json: (data) => console.log('Commission result:', data)
+          };
+
+          await triggerCommission(commissionReq, commissionRes);
+          console.log(`✅ Commission calculated for loan ${id}: ₹${loanAmount} (Referral: ${referralCode})`);
+        } else {
+          console.log(`⚠️ Invalid loan amount for commission: ${loanAmount}`);
+        }
+      } catch (commissionError) {
+        console.error('❌ Commission calculation error:', commissionError);
+        // Don't fail the main request if commission fails
+      }
+    } else if (status === 'disbursed' && !referralCode) {
+      console.log(`ℹ️ Loan ${id} disbursed without referral - no commission calculated`);
+    } else if (status === 'disbursed' && table === 'insurance_loans') {
+      console.log(`ℹ️ Insurance loan ${id} disbursed - no commission for insurance loans`);
+    }
 
     return res.json({ success: true, message: "Status updated successfully", data: loan });
   } catch (err) {
@@ -331,6 +439,69 @@ const assignLoanToBank = async (req, res) => {
     });
   } catch (error) {
     console.error("Error assigning loan:", error);
+    res.status(500).json({ success: false, message: "Server error", error: error.message });
+  }
+};
+
+const assignManualBankToLoan = async (req, res) => {
+  try {
+    const { table, id } = req.params;
+    const { manualBankDetails } = req.body;
+
+    if (!table || !id || !manualBankDetails) {
+      return res.status(400).json({
+        success: false,
+        message: "Table, loan ID, and manualBankDetails are required",
+      });
+    }
+
+    const { bank_name, ifsc_code, branch, account_number } = manualBankDetails;
+
+    if (!bank_name || !ifsc_code || !branch) {
+      return res.status(400).json({
+        success: false,
+        message: "Bank name, IFSC code, and branch are required",
+      });
+    }
+
+    const model = tableMappings[table];
+    if (!model) {
+      return res.status(400).json({ success: false, message: "Invalid loan type" });
+    }
+
+    const loan = await model.findByPk(id);
+    if (!loan) {
+      return res.status(404).json({ success: false, message: "Loan not found" });
+    }
+
+    // Create manual bank assignment
+    const assignment = await LoanBankAssignment.create({
+      loan_id: id,
+      loan_type: table,
+      bank_id: null, // No bank_id for manual entries
+      bank_status: "pending",
+      is_manual_entry: true,
+      manual_bank_name: bank_name,
+      manual_ifsc_code: ifsc_code,
+      manual_branch: branch,
+      manual_account_number: account_number || null,
+    });
+
+    res.json({
+      success: true,
+      message: "Manual bank details assigned successfully",
+      assignment: {
+        id: assignment.id,
+        bank_name: assignment.manual_bank_name,
+        ifsc_code: assignment.manual_ifsc_code,
+        branch: assignment.manual_branch,
+        account_number: assignment.manual_account_number,
+        bank_status: assignment.bank_status,
+        is_manual_entry: assignment.is_manual_entry,
+      },
+    });
+  } catch (error) {
+    console.error("Error assigning manual bank:", error);
     res.status(500).json({ success: false, message: "Server error", error: error.message });
   }
 };
@@ -513,6 +684,7 @@ module.exports = {
   getLoanById,
   updateLoanStatus,
   assignLoanToBank,
+  assignManualBankToLoan,
   getBankDashboardStats,
   getAllLoansByMobile,
   getLoanByIdAndType

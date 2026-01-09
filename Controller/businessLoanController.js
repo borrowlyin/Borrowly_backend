@@ -5,10 +5,11 @@ const { Op } = require("sequelize");
 const crypto = require("crypto");
 const { loansignedupurl } = require("../utils/GCP/loanurlgeneration");
 const Razorpay = require('razorpay');
+const { createReferralEntry } = require("../utils/Helder/createReferralEntry");
 
 const razorpayInstance = new Razorpay({
-  key_id: process.env.RAZORPAYX_API_KEY,
-  key_secret: process.env.RAZORPAYX_SECRET_KEY,
+  key_id: process.env.RAZORPAY_KEY_ID,
+  key_secret: process.env.RAZORPAY_KEY_SECRET,
 });
 exports.createBusinessLoan = async (req, res) => {
   try {
@@ -129,6 +130,12 @@ exports.createBusinessLoan = async (req, res) => {
     data.ord_id = order.id;
     data.payment_status = 'pending';
     const loan = await BusinessLoan.create(data);
+    
+    console.log('📝 Business Loan created with ID:', loan.id);
+    console.log('📝 Referral code in data:', data.referralcode || data.referralCode);
+    
+    // Create referral entry immediately
+    await createReferralEntry(data, loan.id, 'BUSINESS');
 
     res.status(201).json({
       message: "Business loan application created successfully",
@@ -318,7 +325,7 @@ exports.verifyBusinessLoanPayment = async (req, res) => {
     
     const body = razorpay_order_id + '|' + razorpay_payment_id;
     const expectedSignature = crypto
-      .createHmac('sha256', process.env.RAZORPAYX_SECRET_KEY)
+      .createHmac('sha256', process.env.RAZORPAY_KEY_SECRET)
       .update(body)
       .digest('hex');
 

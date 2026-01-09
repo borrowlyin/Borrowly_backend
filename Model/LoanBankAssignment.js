@@ -21,7 +21,7 @@ const LoanBankAssignment = sequelize.define(
     },
     bank_id: {
       type: DataTypes.UUID,
-      allowNull: false,
+      allowNull: true, // Allow null for manual entries
     },
     assigned_at: {
       type: DataTypes.DATE,
@@ -37,6 +37,32 @@ const LoanBankAssignment = sequelize.define(
       type: DataTypes.STRING(255),
       allowNull: true,
       comment: "Reason for rejection if status is rejected",
+    },
+    is_manual_entry: {
+      type: DataTypes.BOOLEAN,
+      allowNull: false,
+      defaultValue: false,
+      comment: "TRUE if bank details were entered manually, FALSE if selected from dropdown",
+    },
+    manual_bank_name: {
+      type: DataTypes.STRING(255),
+      allowNull: true,
+      comment: "Bank name when manually entered by admin",
+    },
+    manual_ifsc_code: {
+      type: DataTypes.STRING(20),
+      allowNull: true,
+      comment: "IFSC code when manually entered by admin",
+    },
+    manual_branch: {
+      type: DataTypes.STRING(255),
+      allowNull: true,
+      comment: "Branch name when manually entered by admin",
+    },
+    manual_account_number: {
+      type: DataTypes.STRING(50),
+      allowNull: true,
+      comment: "Account number when manually entered by admin",
     },
   },
   {

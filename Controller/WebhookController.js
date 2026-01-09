@@ -9,8 +9,8 @@ const GoldLoan = require('../Model/GoldLoan');
 const Razorpay = require('razorpay');
 
 const razorpayInstance = new Razorpay({
-  key_id: process.env.RAZORPAYX_API_KEY,
-  key_secret: process.env.RAZORPAYX_SECRET_KEY,
+  key_id: process.env.RAZORPAY_KEY_ID,
+  key_secret: process.env.RAZORPAY_KEY_SECRET,
 });
 
 // Service handlers

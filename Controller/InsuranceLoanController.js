@@ -2,6 +2,7 @@ const InsuranceLoan = require("../Model/InsuranceLoan");
 const { Op } = require("sequelize");
 const { loansignedupurl } = require("../utils/GCP/loanurlgeneration");
 const crypto = require("crypto");
+const { createReferralEntry } = require("../utils/Helder/createReferralEntry");
 // Create new Insure Loan entry
 exports.createInsureLoan = async (req, res) => {
   try {
@@ -49,6 +50,8 @@ exports.createInsureLoan = async (req, res) => {
      const loan = await InsuranceLoan.create({
       ...data
     });
+    
+    await createReferralEntry(data, loan.id, 'INSURANCE');
 
     res.status(201).json({
       message: "Insurance loan application created successfully",
@@ -108,12 +111,12 @@ exports.downloadInsureLoansList = async (req, res) => {
     }
 
     res.status(200).json({
-      message: "Filtered personal loan list fetched successfully",
+      message: "Filtered insurance loan list fetched successfully",
       count: loans.length,
       loans,
     });
   } catch (error) {
-    console.error("Error downloading personal loan list:", error);
+    console.error("Error downloading insurance loan list:", error);
     res.status(500).json({ error: "Server error" });
   }
 };

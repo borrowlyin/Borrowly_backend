@@ -204,36 +204,39 @@ exports.getLoanStatuses = async (req, res) => {
     const results = [];
 
     for (const record of assignments) {
-      // Fetch loan details
-      const [loanDetails] = await sequelize.query(
-        `SELECT * FROM ${record.loan_type} WHERE id = :loan_id`,
-        {
-          replacements: { loan_id: record.loan_id },
-          type: sequelize.QueryTypes.SELECT,
-        }
-      );
-
-      // Fetch bank details
-      const bankDetails = await BankDetails.findOne({
-        where: { bank_id: record.bank_id },
-        attributes: ["bankname", "ifsccode", "branchname"],
-      });
-
-      if (loanDetails) {
-        results.push({
-          assignment_id: record.id,
-          loan_id: record.loan_id,
-          loan_type: record.loan_type,
-          bank_id: record.bank_id,
-          bank_name: bankDetails?.bankname || "N/A",
-          ifsccode: bankDetails?.ifsccode || "N/A",
-          branchname: bankDetails?.branchname || "N/A",
-          bank_status: record.bank_status,
-          rejection_reason: record.rejection_reason || "N/A",
-          assigned_at: record.assigned_at,
-          loanDetails,
+      let bankDetails = null;
+      
+      if (record.is_manual_entry) {
+        // Manual bank entry
+        bankDetails = {
+          bankname: record.manual_bank_name,
+          ifsccode: record.manual_ifsc_code,
+          branchname: record.manual_branch,
+        };
+      } else {
+        // Fetch bank details from BankDetails table
+        bankDetails = await BankDetails.findOne({
+          where: { bank_id: record.bank_id },
+          attributes: ["bankname", "ifsccode", "branchname"],
         });
       }
+
+      results.push({
+        assignment_id: record.id,
+        loan_id: record.loan_id,
+        loan_type: record.loan_type,
+        bank_id: record.bank_id,
+        bank_name: bankDetails?.bankname || "N/A",
+        ifsccode: bankDetails?.ifsccode || "N/A",
+        branchname: bankDetails?.branchname || "N/A",
+        bank_status: record.bank_status,
+        rejection_reason: record.rejection_reason || "N/A",
+        assigned_at: record.assigned_at,
+        is_manual_entry: record.is_manual_entry,
+        manual_bank_name: record.manual_bank_name,
+        manual_ifsc_code: record.manual_ifsc_code,
+        manual_branch: record.manual_branch,
+      });
     }
 
     res.status(200).json({

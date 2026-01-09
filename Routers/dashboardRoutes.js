@@ -1,8 +1,10 @@
 const express = require("express");
 const router = express.Router();
 const dashboardController = require("../Controller/dashboardController");
-const { authMiddleware, checkTrainingComplete } = require("../Controller/trainingController");
+const { authMiddleware } = require("../Controller/trainingController");
+const { requireDashboardAccess } = require("../utils/subscriptionMiddleware");
 
-router.get("/stats", authMiddleware, checkTrainingComplete, dashboardController.getDashboardStats);
+router.get("/agent-stats", authMiddleware, dashboardController.getAgentDashboardStats);
+router.get("/stats", authMiddleware, requireDashboardAccess, dashboardController.getDashboardStats);
 
 module.exports = router;

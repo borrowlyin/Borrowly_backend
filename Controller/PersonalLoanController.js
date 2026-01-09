@@ -4,12 +4,16 @@ const Payment = require("../Model/Payment");
 const { Op } = require("sequelize");
 const crypto = require("crypto");
 const { loansignedupurl } = require("../utils/GCP/loanurlgeneration");
-const Razorpay = require('razorpay');
+const { createReferralEntry } = require("../utils/Helder/createReferralEntry");
 
-const razorpayInstance = new Razorpay({
-  key_id: process.env.RAZORPAYX_API_KEY,
-  key_secret: process.env.RAZORPAYX_SECRET_KEY,
-});
+let razorpayInstance = null;
+if (process.env.RAZORPAY_KEY_ID && process.env.RAZORPAY_KEY_SECRET) {
+  const Razorpay = require('razorpay');
+  razorpayInstance = new Razorpay({
+    key_id: process.env.RAZORPAY_KEY_ID,
+    key_secret: process.env.RAZORPAY_KEY_SECRET,
+  });
+}
 
 exports.createPersonalLoan = async (req, res) => {
   try {
@@ -90,6 +94,12 @@ exports.createPersonalLoan = async (req, res) => {
     data.ord_id = order.id;
     data.payment_status = 'pending';
     const loan = await PersonalLoan.create(data);
+    
+    console.log('📝 Loan created with ID:', loan.id);
+    console.log('📝 Referral code in data:', data.referralcode || data.referralCode);
+    
+    // Create referral entry immediately after loan creation
+    await createReferralEntry(data, loan.id, 'PERSONAL');
     
     res.status(201).json({
       message: "Personal loan application created successfully",
@@ -251,7 +261,7 @@ exports.verifyPayment = async (req, res) => {
     
     const body = razorpay_order_id + '|' + razorpay_payment_id;
     const expectedSignature = crypto
-      .createHmac('sha256', process.env.RAZORPAYX_SECRET_KEY)
+      .createHmac('sha256', process.env.RAZORPAY_KEY_SECRET)
       .update(body)
       .digest('hex');
 

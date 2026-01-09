@@ -56,8 +56,11 @@ app.use("/api/contact-us", require("./Routers/contactUs"));
 app.use("/api/newsletter", require("./Routers/newsletter"));
 
 app.use("/api/admin", require('./Routers/adminRoutes'));
+app.use("/api/admin/earnings", require('./Routers/adminEarningsRoutes'));
 app.use("/api/dashboard", require('./Routers/dashboardRoutes'));
 app.use("/api/training", require('./Routers/trainingRoutes'));
+app.use("/api/seasons", require('./Routers/seasonRoutes'));
+app.use("/api/subscription", require('./Routers/subscriptionRoutes'));
 app.use("/api/agents", require("./Routers/AgentRoutes"));
 
 app.use('/api/personalloan',require('./Routers/PersonalLoanRouters'))
@@ -84,6 +87,11 @@ app.use("/api/Borrower",require('./Routers/BorrowerCustomerRouters'))
 
 app.use("/api/loan-pricing", require("./Routers/loanPricingRoutes"));
 app.use("/api/webhook", require("./Routers/WebhookRoutes"));
+app.use("/api/referrals", require("./Routers/referralRoutes"));
+app.use("/api/affiliate", require("./Routers/affiliateClickRoutes"));
+app.use("/api/earnings", require("./Routers/earningsRoutes"));
+app.use("/api/agent-bank", require("./Routers/agentBankRoutes"));
+app.use("/api/loan-status", require("./Routers/loanStatusRoutes"));
 
 
 const server = app.listen(PORT, HOST, () => {

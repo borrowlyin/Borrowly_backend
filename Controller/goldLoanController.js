@@ -5,10 +5,11 @@ const { loansignedupurl } = require("../utils/GCP/loanurlgeneration");
 const crypto = require("crypto");
 const { Op } = require("sequelize");
 const Razorpay = require('razorpay');
+const { createReferralEntry } = require("../utils/Helder/createReferralEntry");
 
 const razorpayInstance = new Razorpay({
-  key_id: process.env.RAZORPAYX_API_KEY,
-  key_secret: process.env.RAZORPAYX_SECRET_KEY,
+  key_id: process.env.RAZORPAY_KEY_ID,
+  key_secret: process.env.RAZORPAY_KEY_SECRET,
 });
 
 exports.getKycSignedUrls = async (req, res) => {
@@ -143,6 +144,11 @@ exports.createGoldLoan = async (req, res) => {
       ord_id: order.id,
       payment_status: 'pending'
     });
+    
+    console.log('📝 Gold Loan created with ID:', newLoan.id);
+    console.log('📝 Referral code in data:', data.referralcode || data.referralCode);
+    
+    await createReferralEntry(data, newLoan.id, 'GOLD');
 
     res.status(201).json({ 
       message: "Gold loan created", 
@@ -336,7 +342,7 @@ exports.verifyGoldLoanPayment = async (req, res) => {
     
     const body = razorpay_order_id + '|' + razorpay_payment_id;
     const expectedSignature = crypto
-      .createHmac('sha256', process.env.RAZORPAYX_SECRET_KEY)
+      .createHmac('sha256', process.env.RAZORPAY_KEY_SECRET)
       .update(body)
       .digest('hex');
 

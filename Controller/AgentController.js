@@ -65,7 +65,7 @@ exports.AgentExists = async (req, res) => {
 
 exports.AgentRegisteration = async (req, res) => {
   try {
-    const {fullName,email,mobile,password,professionType,GovtID,doorNo,state,City,pincode,generatedUserId,Referred,referred_by,AadharURL,PanURL,ProfileURL} = req.body;
+    const {fullName,email,mobile,password,professionType,GovtID,doorNo,state,City,pincode,generatedUserId,Referred,AadharURL,PanURL,ProfileURL} = req.body;
 
     if (!fullName || !mobile || !email || !password) {
       return res.status(400).json({ message: "Missing required fields" });
@@ -92,7 +92,7 @@ exports.AgentRegisteration = async (req, res) => {
       documents,            
       guide_code,
       referral_code: Referred || null,
-      referred_by: referred_by || null,
+      referred_by: Referred || null,
       created_at: new Date(),
       modified_at: new Date(),
       approval,

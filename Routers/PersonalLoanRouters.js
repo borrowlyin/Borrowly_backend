@@ -1,8 +1,9 @@
 const express = require("express");
 const router = express.Router();
 const personalLoanController = require("../Controller/PersonalLoanController");
+const { trackReferral } = require("../utils/Helder/referralMiddleware");
 
-router.post("/", personalLoanController.createPersonalLoan);
+router.post("/", trackReferral("PERSONAL"), personalLoanController.createPersonalLoan);
 router.get("/", personalLoanController.getAllPersonalLoans);
 
 router.get("/persoanlloanlist/download", personalLoanController.downloadPersonalLoanList);

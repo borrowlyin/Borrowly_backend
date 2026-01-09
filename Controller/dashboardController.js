@@ -1,6 +1,70 @@
 const LoanApplication = require("../Model/LoanApplication");
 const ContactUs = require("../Model/ContactUs");
+const AgentRegistration = require("../Model/Agent");
+const Payment = require("../Model/Payment");
+const Referral = require("../Model/Referral");
 const { Op, fn, col } = require("sequelize");
+
+exports.getAgentDashboardStats = async (req, res) => {
+  try {
+    const agent = await AgentRegistration.findOne({
+      where: { email: req.agent.email }
+    });
+
+    if (!agent) return res.status(404).json({ error: "Agent not found" });
+
+    // Get referrals by this agent's guide code
+    const referrals = await Referral.findAll({
+      where: { guide_code: agent.guide_code }
+    });
+
+    const totalLeads = referrals.length;
+    const paidConversions = referrals.filter(r => r.loan_status === 'disbursed').length;
+    const clicks = agent.total_clicks || 0;
+
+    // Get payments - agent_email column doesn't exist, skip for now
+    let totalPayouts = 0;
+    let affiliatePayouts = 0;
+    // TODO: Implement proper payment tracking for agents when schema is updated
+
+    // Count active and pending from referrals (not LoanApplication)
+    const activeLoans = referrals.filter(r => ['approved', 'disbursed'].includes(r.loan_status)).length;
+    const pendingApprovals = referrals.filter(r => r.loan_status === 'pending').length;
+
+    // Get recent referrals with details
+    const recentReferrals = referrals
+      .sort((a, b) => new Date(b.created_at) - new Date(a.created_at))
+      .slice(0, 10)
+      .map(r => ({
+        id: r.id,
+        borrowerName: r.borrower_name,
+        borrowerEmail: r.borrower_email,
+        borrowerPhone: r.borrower_phone,
+        loanType: r.loan_type,
+        loanId: r.loan_id,
+        loanAmount: r.loan_amount,
+        status: r.loan_status,
+        createdAt: r.created_at
+      }));
+
+    res.json({
+      dashboardUnlocked: agent.dashboard_unlocked,
+      stats: {
+        clicks,
+        totalLeads,
+        paidConversions,
+        totalPayouts: totalPayouts.toFixed(2),
+        affiliatePayouts: affiliatePayouts.toFixed(2),
+        activeLoans,
+        pendingApprovals
+      },
+      referrals: recentReferrals
+    });
+  } catch (error) {
+    console.error('Dashboard stats error:', error);
+    res.status(500).json({ error: "Failed to fetch agent dashboard stats", details: error.message });
+  }
+};
 
 exports.getDashboardStats = async (req, res) => {
   try {

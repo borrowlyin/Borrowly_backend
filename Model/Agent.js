@@ -93,12 +93,21 @@ const AgentRegistration = sequelize.define("AgentRegistration", {
   },
   training_progress: {
     type: DataTypes.JSONB,
-    defaultValue: { completed: 0, videos: [false, false, false] },
+    defaultValue: {},
     allowNull: true,
   },
   dashboard_unlocked: {
     type: DataTypes.BOOLEAN,
     defaultValue: false,
+    allowNull: false,
+  },
+  subscription_plan: {
+    type: DataTypes.ENUM("BASIC", "STANDARD", "PREMIUM"),
+    allowNull: true,
+  },
+  total_clicks: {
+    type: DataTypes.INTEGER,
+    defaultValue: 0,
     allowNull: false,
   },
 }, {

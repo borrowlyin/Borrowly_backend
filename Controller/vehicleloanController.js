@@ -5,10 +5,11 @@ const LoanPricingListing = require("../Model/LoanPricingListing");
 const Payment = require("../Model/Payment");
 const { Op } = require("sequelize");
 const Razorpay = require('razorpay');
+const { createReferralEntry } = require("../utils/Helder/createReferralEntry");
 
 const razorpayInstance = new Razorpay({
-  key_id: process.env.RAZORPAYX_API_KEY,
-  key_secret: process.env.RAZORPAYX_SECRET_KEY,
+  key_id: process.env.RAZORPAY_KEY_ID,
+  key_secret: process.env.RAZORPAY_KEY_SECRET,
 });
 
 exports.getVehicleLoanSignedUrls = async (req, res) => {
@@ -142,6 +143,9 @@ exports.createVehicleLoan = async (req, res) => {
     transformedData.payment_status = 'pending';
 
     const loan = await VehicleLoan.create(transformedData);
+    
+    // Create referral entry immediately
+    await createReferralEntry(data, loan.id, 'VEHICLE');
 
     res.status(201).json({ 
       success: true, 
@@ -329,7 +333,7 @@ exports.verifyVehicleLoanPayment = async (req, res) => {
     
     const body = razorpay_order_id + '|' + razorpay_payment_id;
     const expectedSignature = crypto
-      .createHmac('sha256', process.env.RAZORPAYX_SECRET_KEY)
+      .createHmac('sha256', process.env.RAZORPAY_KEY_SECRET)
       .update(body)
       .digest('hex');
 
