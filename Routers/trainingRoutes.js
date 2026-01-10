@@ -1,9 +1,16 @@
 const express = require("express");
 const router = express.Router();
 const { authMiddleware, getTrainingVideos, markVideoComplete } = require("../Controller/trainingController");
+const { markVideoCompleted, getTrainingPackages, getPackageVideos } = require("../Controller/AgentController");
 
 router.get("/videos", authMiddleware, getTrainingVideos);
 router.post("/video-complete", authMiddleware, markVideoComplete);
+router.post("/mark-video-completed", markVideoCompleted);
+
+// Package routes
+router.get("/packages/:agent_id", getTrainingPackages);
+router.get("/packages/:agent_id/:package_type", getPackageVideos);
+
 router.get("/test-status/:email", async (req, res) => {
   try {
     const AgentRegistration = require("../Model/Agent");

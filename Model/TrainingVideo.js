@@ -7,23 +7,27 @@ const TrainingVideo = sequelize.define("TrainingVideo", {
     autoIncrement: true,
     primaryKey: true,
   },
-  season_id: {
-    type: DataTypes.BIGINT,
-    allowNull: false,
-    references: {
-      model: "training_seasons",
-      key: "id",
-    },
-  },
   title: {
     type: DataTypes.STRING(255),
     allowNull: false,
   },
-  url: {
+  description: {
+    type: DataTypes.TEXT,
+    allowNull: true,
+  },
+  video_url: {
     type: DataTypes.TEXT,
     allowNull: false,
   },
-  order: {
+  banner_url: {
+    type: DataTypes.TEXT,
+    allowNull: true,
+  },
+  package_type: {
+    type: DataTypes.ENUM('basic', 'standard', 'premium'),
+    allowNull: false,
+  },
+  video_order: {
     type: DataTypes.INTEGER,
     allowNull: false,
     defaultValue: 0,

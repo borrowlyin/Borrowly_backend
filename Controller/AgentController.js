@@ -26,77 +26,60 @@ const calculateCourseCompletion = async (agentId, subscriptionPlan) => {
   if (!subscriptionPlan) {
     return {
       subscription_plan: null,
-      allowed_seasons: 0,
+      package_type: null,
       total_required_videos: 0,
       completed_videos: 0,
+      progress: 0,
       isCourseCompleted: false,
     };
   }
 
-  // Determine allowed seasons based on subscription plan
-  const allowedSeasons =
-    {
-      BASIC: 1,
-      STANDARD: 2,
-      PREMIUM: 3,
-    }[subscriptionPlan] || 0;
+  const packageType = subscriptionPlan.toLowerCase();
 
   try {
-    // Get total required videos using raw query
-    const [totalResult] = await sequelize.query(
-      `
+    const [totalResult] = await sequelize.query(`
       SELECT COUNT(*) as count 
-      FROM training_videos tv 
-      JOIN training_seasons ts ON tv.season_id = ts.id 
-      WHERE ts."order" <= :allowedSeasons 
-      AND ts.is_active = true 
-      AND tv.is_active = true
-    `,
-      {
-        replacements: { allowedSeasons },
-        type: sequelize.QueryTypes.SELECT,
-      }
-    );
+      FROM training_videos
+      WHERE package_type = :packageType
+    `, {
+      replacements: { packageType },
+      type: sequelize.QueryTypes.SELECT,
+    });
 
     const totalRequiredVideos = parseInt(totalResult.count);
 
-    // Get completed videos using raw query
-    const [completedResult] = await sequelize.query(
-      `
+    const [completedResult] = await sequelize.query(`
       SELECT COUNT(*) as count 
       FROM agent_video_progress avp 
       JOIN training_videos tv ON avp.video_id = tv.id 
-      JOIN training_seasons ts ON tv.season_id = ts.id 
       WHERE avp.agent_id = :agentId 
       AND avp.completed = true 
-      AND ts."order" <= :allowedSeasons 
-      AND ts.is_active = true 
-      AND tv.is_active = true
-    `,
-      {
-        replacements: { agentId, allowedSeasons },
-        type: sequelize.QueryTypes.SELECT,
-      }
-    );
+      AND tv.package_type = :packageType
+    `, {
+      replacements: { agentId, packageType },
+      type: sequelize.QueryTypes.SELECT,
+    });
 
     const completedVideos = parseInt(completedResult.count);
-    const isCourseCompleted =
-      totalRequiredVideos > 0 && completedVideos === totalRequiredVideos;
+    const progress = totalRequiredVideos > 0 ? Math.floor((completedVideos / totalRequiredVideos) * 100) : 0;
+    const isCourseCompleted = totalRequiredVideos > 0 && completedVideos === totalRequiredVideos;
 
     return {
       subscription_plan: subscriptionPlan,
-      allowed_seasons: allowedSeasons,
+      package_type: packageType,
       total_required_videos: totalRequiredVideos,
       completed_videos: completedVideos,
+      progress,
       isCourseCompleted,
     };
   } catch (error) {
     console.error("Error calculating course completion:", error);
     return {
       subscription_plan: subscriptionPlan,
-      allowed_seasons: allowedSeasons,
+      package_type: packageType,
       total_required_videos: 0,
       completed_videos: 0,
+      progress: 0,
       isCourseCompleted: false,
     };
   }
@@ -764,5 +747,143 @@ exports.getAgentProfile = async (req, res) => {
     return res
       .status(500)
       .json({ message: "Server error", error: error.message });
+  }
+};
+
+
+
+exports.getTrainingPackages = async (req, res) => {
+  try {
+    const { agent_id } = req.params;
+    console.log('\n=== GET TRAINING PACKAGES ===');
+    console.log('Agent ID:', agent_id);
+    
+    const agent = await AgentRegistration.findByPk(agent_id);
+    if (!agent) {
+      console.log('❌ Agent not found');
+      return res.status(404).json({ message: "Agent not found" });
+    }
+    console.log('✅ Agent found:', agent.full_name);
+
+    const subscription = await AgentSubscription.findOne({
+      where: { 
+        agent_id: agent.id,
+        payment_status: 'SUCCESS'
+      }
+    });
+
+    const userPackage = subscription?.plan?.toLowerCase() || null;
+    console.log('User Package:', userPackage);
+    
+    const packages = await sequelize.query(`
+      SELECT package_type, name, banner_url
+      FROM training_packages
+      ORDER BY 
+        CASE package_type 
+          WHEN 'basic' THEN 1 
+          WHEN 'standard' THEN 2 
+          WHEN 'premium' THEN 3 
+        END
+    `, { type: sequelize.QueryTypes.SELECT });
+
+    const data = {};
+    
+    for (const pkg of packages) {
+      const isEnrolled = userPackage === pkg.package_type;
+      
+      const count = await sequelize.query(`
+        SELECT COUNT(*) as total
+        FROM training_videos
+        WHERE package_type = :packageType
+      `, {
+        replacements: { packageType: pkg.package_type },
+        type: sequelize.QueryTypes.SELECT
+      });
+      
+      const totalVideos = parseInt(count[0].total);
+      let totalWatched = 0;
+      
+      if (isEnrolled) {
+        const watched = await sequelize.query(`
+          SELECT COUNT(*) as total
+          FROM training_videos tv
+          JOIN agent_video_progress avp ON tv.id = avp.video_id
+          WHERE tv.package_type = :packageType AND avp.agent_id = :agentId AND avp.completed = true
+        `, {
+          replacements: { packageType: pkg.package_type, agentId: agent_id },
+          type: sequelize.QueryTypes.SELECT
+        });
+        totalWatched = parseInt(watched[0].total);
+      }
+      
+      const progress = totalVideos > 0 ? Math.floor((totalWatched / totalVideos) * 100) : 0;
+      
+      data[pkg.package_type] = {
+        isEnrolled,
+        isCompleted: isEnrolled && totalVideos > 0 && totalWatched === totalVideos,
+        id: pkg.package_type,
+        name: pkg.name,
+        bannerUrl: pkg.banner_url,
+        totalVideos,
+        totalWatched,
+        progress
+      };
+    }
+
+    console.log('✅ Response sent\n');
+    return res.status(200).json({ data });
+  } catch (error) {
+    console.error("❌ getTrainingPackages error:", error);
+    return res.status(500).json({ message: "Server error", error: error.message });
+  }
+};
+
+exports.getPackageVideos = async (req, res) => {
+  try {
+    const { agent_id, package_type } = req.params;
+    
+    const agent = await AgentRegistration.findByPk(agent_id);
+    if (!agent) {
+      return res.status(404).json({ message: "Agent not found" });
+    }
+
+    const subscription = await AgentSubscription.findOne({
+      where: { 
+        agent_id: agent.id,
+        payment_status: 'SUCCESS'
+      }
+    });
+
+    const userPackage = subscription?.plan?.toLowerCase() || null;
+    const isEnrolled = userPackage === package_type;
+    
+    const videoData = await sequelize.query(`
+      SELECT 
+        tv.id,
+        tv.title,
+        tv.video_url,
+        tv.banner_url,
+        COALESCE(avp.completed, false) as is_watched
+      FROM training_videos tv
+      LEFT JOIN agent_video_progress avp ON tv.id = avp.video_id AND avp.agent_id = :agentId
+      WHERE tv.package_type = :packageType
+      ORDER BY tv.video_order
+    `, {
+      replacements: { agentId: agent_id, packageType: package_type },
+      type: sequelize.QueryTypes.SELECT
+    });
+    
+    const videos = videoData.map(v => ({
+      id: v.id,
+      title: v.title,
+      videoUrl: isEnrolled ? v.video_url : null,
+      bannerUrl: v.banner_url,
+      isWatched: isEnrolled ? v.is_watched : false
+    }));
+
+    return res.status(200).json({ videos });
+  } catch (error) {
+    console.error("getPackageVideos error:", error);
+    return res.status(500).json({ message: "Server error", error: error.message });
   }
 };
