@@ -684,29 +684,71 @@ exports.deleteAgentWithRegretMail = async (req, res) => {
 
 exports.markVideoCompleted = async (req, res) => {
   try {
-    const { guide_code, video_id } = req.body;
+    const { guide_code, video_id, watched_seconds } = req.body;
 
-    if (!guide_code || !video_id) {
+    if (!guide_code || !video_id || watched_seconds === undefined) {
       return res
         .status(400)
-        .json({ message: "Guide code and Video ID are required" });
+        .json({ message: "Guide code, Video ID, and watched_seconds are required" });
     }
 
-    const agent = await AgentRegistration.findOne({ where: { guide_code } });
-    if (!agent) {
-      return res.status(404).json({ message: "Agent not found" });
-    }
-
-    const [progress, created] = await AgentVideoProgress.upsert({
-      agent_id: agent.id,
-      video_id,
-      completed: true,
-      completed_at: new Date(),
+    // Single optimized query to get agent data, video data, and upsert progress
+    const result = await sequelize.query(`
+      WITH agent_video AS (
+        SELECT 
+          ar.id as agent_id,
+          tv.duration_seconds,
+          :watchedSeconds as watched_seconds,
+          CASE WHEN :watchedSeconds >= tv.duration_seconds THEN true ELSE false END as completed
+        FROM agent_registration ar
+        CROSS JOIN training_videos tv
+        WHERE ar.guide_code = :guideCode AND tv.id = :videoId
+      )
+      INSERT INTO agent_video_progress (agent_id, video_id, watched_seconds, completed, completed_at, created_at)
+      SELECT 
+        agent_id, 
+        :videoId, 
+        watched_seconds, 
+        completed,
+        CASE WHEN completed THEN NOW() ELSE NULL END,
+        NOW()
+      FROM agent_video
+      ON CONFLICT (agent_id, video_id) 
+      DO UPDATE SET 
+        watched_seconds = EXCLUDED.watched_seconds,
+        completed = EXCLUDED.completed,
+        completed_at = CASE WHEN EXCLUDED.completed THEN NOW() ELSE agent_video_progress.completed_at END
+      RETURNING *, (SELECT duration_seconds FROM agent_video) as duration_seconds;
+    `, {
+      replacements: { 
+        guideCode: guide_code, 
+        videoId: video_id, 
+        watchedSeconds: watched_seconds 
+      },
+      type: sequelize.QueryTypes.SELECT
     });
 
+    if (!result.length) {
+      return res.status(404).json({ message: "Agent or video not found" });
+    }
+
+    const progress = result[0];
+    const isCompleted = progress.completed;
+    const watchedPercentage = Math.floor((watched_seconds / progress.duration_seconds) * 100);
+
     return res.status(200).json({
-      message: "Video marked as completed",
-      progress,
+      message: isCompleted ? "Video marked as completed" : "Video progress updated",
+      progress: {
+        id: progress.id,
+        agent_id: progress.agent_id,
+        video_id: progress.video_id,
+        watched_seconds: progress.watched_seconds,
+        completed: progress.completed,
+        completed_at: progress.completed_at,
+        created_at: progress.created_at,
+        isCompleted,
+        watchedPercentage
+      }
     });
   } catch (error) {
     console.error("markVideoCompleted error:", error);
@@ -780,54 +822,65 @@ exports.getTrainingPackages = async (req, res) => {
     const userPackage = subscription?.plan?.toLowerCase() || null;
     console.log('User Package:', userPackage);
     
-    const packages = await sequelize.query(`
-      SELECT package_type, name, banner_url
-      FROM training_packages
+    const getAccessiblePackages = (userPlan) => {
+      if (!userPlan) return [];
+      switch (userPlan) {
+        case 'basic': return ['basic'];
+        case 'standard': return ['basic', 'standard'];
+        case 'premium': return ['basic', 'standard', 'premium'];
+        default: return [];
+      }
+    };
+    
+    const accessiblePackages = getAccessiblePackages(userPackage);
+    console.log('Accessible Packages:', accessiblePackages);
+    
+    // Single optimized query to get all package data
+    const packageData = await sequelize.query(`
+      SELECT 
+        tp.package_type,
+        tp.name,
+        tp.description,
+        tp.duration,
+        tp.total_lessons,
+        tp.banner_url,
+        COUNT(CASE WHEN tv.package_type = tp.package_type THEN tv.id END) as total_videos,
+        COUNT(CASE WHEN tv.package_type = tp.package_type AND avp.completed = true THEN 1 END) as watched_videos,
+        COALESCE(SUM(CASE WHEN tv.package_type = tp.package_type THEN tv.duration_seconds END), 0) as total_duration_seconds,
+        COALESCE(SUM(CASE WHEN tv.package_type = tp.package_type AND avp.watched_seconds > 0 THEN avp.watched_seconds END), 0) as total_watched_seconds
+      FROM training_packages tp
+      LEFT JOIN training_videos tv ON tp.package_type = tv.package_type
+      LEFT JOIN agent_video_progress avp ON tv.id = avp.video_id AND avp.agent_id = :agentId
+      GROUP BY tp.package_type, tp.name, tp.description, tp.duration, tp.total_lessons, tp.banner_url
       ORDER BY 
-        CASE package_type 
+        CASE tp.package_type 
           WHEN 'basic' THEN 1 
           WHEN 'standard' THEN 2 
           WHEN 'premium' THEN 3 
         END
-    `, { type: sequelize.QueryTypes.SELECT });
+    `, {
+      replacements: { agentId: agent.id },
+      type: sequelize.QueryTypes.SELECT
+    });
 
     const data = {};
     
-    for (const pkg of packages) {
-      const isEnrolled = userPackage === pkg.package_type;
-      
-      const count = await sequelize.query(`
-        SELECT COUNT(*) as total
-        FROM training_videos
-        WHERE package_type = :packageType
-      `, {
-        replacements: { packageType: pkg.package_type },
-        type: sequelize.QueryTypes.SELECT
-      });
-      
-      const totalVideos = parseInt(count[0].total);
-      let totalWatched = 0;
-      
-      if (isEnrolled) {
-        const watched = await sequelize.query(`
-          SELECT COUNT(*) as total
-          FROM training_videos tv
-          JOIN agent_video_progress avp ON tv.id = avp.video_id
-          WHERE tv.package_type = :packageType AND avp.agent_id = :agentId AND avp.completed = true
-        `, {
-          replacements: { packageType: pkg.package_type, agentId: agent.id },
-          type: sequelize.QueryTypes.SELECT
-        });
-        totalWatched = parseInt(watched[0].total);
-      }
-      
-      const progress = totalVideos > 0 ? Math.floor((totalWatched / totalVideos) * 100) : 0;
+    for (const pkg of packageData) {
+      const isEnrolled = accessiblePackages.includes(pkg.package_type);
+      const totalVideos = parseInt(pkg.total_videos);
+      const totalWatched = isEnrolled ? parseInt(pkg.watched_videos) : 0;
+      const totalDurationSeconds = parseInt(pkg.total_duration_seconds);
+      const totalWatchedSeconds = isEnrolled ? parseInt(pkg.total_watched_seconds) : 0;
+      const progress = totalDurationSeconds > 0 ? Math.floor((totalWatchedSeconds / totalDurationSeconds) * 100) : 0;
       
       data[pkg.package_type] = {
         isEnrolled,
         isCompleted: isEnrolled && totalVideos > 0 && totalWatched === totalVideos,
         id: pkg.package_type,
         name: pkg.name,
+        description: pkg.description,
+        duration: pkg.duration,
+        totalLessons: pkg.total_lessons,
         bannerUrl: pkg.banner_url,
         totalVideos,
         totalWatched,
@@ -852,41 +905,110 @@ exports.getPackageVideos = async (req, res) => {
       return res.status(404).json({ message: "Agent not found" });
     }
 
-    const subscription = await AgentSubscription.findOne({
-      where: { 
-        agent_id: agent.id,
-        payment_status: 'SUCCESS'
-      }
-    });
+    // Get subscription and video data in parallel
+    const [subscription, videoData] = await Promise.all([
+      AgentSubscription.findOne({ 
+        where: { 
+          agent_id: agent.id,
+          payment_status: 'SUCCESS' 
+        }
+      }),
+      sequelize.query(`
+        SELECT 
+          tv.id,
+          tv.title,
+          tv.video_url,
+          tv.banner_url,
+          tv.duration_seconds,
+          tp.name as package_name,
+          tp.description as package_description
+        FROM training_videos tv
+        JOIN training_packages tp ON tv.package_type = tp.package_type
+        WHERE tv.package_type = :packageType
+        ORDER BY tv.video_order
+      `, {
+        replacements: { packageType: package_type },
+        type: sequelize.QueryTypes.SELECT
+      })
+    ]);
 
     const userPackage = subscription?.plan?.toLowerCase() || null;
-    const isEnrolled = userPackage === package_type;
+    const getAccessiblePackages = (userPlan) => {
+      if (!userPlan) return [];
+      switch (userPlan) {
+        case 'basic': return ['basic'];
+        case 'standard': return ['basic', 'standard'];
+        case 'premium': return ['basic', 'standard', 'premium'];
+        default: return [];
+      }
+    };
     
-    const videoData = await sequelize.query(`
-      SELECT 
-        tv.id,
-        tv.title,
-        tv.video_url,
-        tv.banner_url,
-        COALESCE(avp.completed, false) as is_watched
-      FROM training_videos tv
-      LEFT JOIN agent_video_progress avp ON tv.id = avp.video_id AND avp.agent_id = :agentId
-      WHERE tv.package_type = :packageType
-      ORDER BY tv.video_order
-    `, {
-      replacements: { agentId: agent.id, packageType: package_type },
-      type: sequelize.QueryTypes.SELECT
+    const accessiblePackages = getAccessiblePackages(userPackage);
+    const isEnrolled = accessiblePackages.includes(package_type);
+    
+    // Get progress data only if enrolled
+    let progressData = [];
+    if (isEnrolled && videoData.length > 0) {
+      progressData = await sequelize.query(`
+        SELECT video_id, completed, watched_seconds
+        FROM agent_video_progress 
+        WHERE agent_id = :agentId AND video_id IN (:videoIds)
+      `, {
+        replacements: { 
+          agentId: agent.id, 
+          videoIds: videoData.map(v => v.id)
+        },
+        type: sequelize.QueryTypes.SELECT
+      });
+    }
+    
+    const progressMap = {};
+    progressData.forEach(p => {
+      progressMap[p.video_id] = p;
     });
     
-    const videos = videoData.map(v => ({
-      id: v.id,
-      title: v.title,
-      videoUrl: isEnrolled ? v.video_url : null,
-      bannerUrl: v.banner_url,
-      isWatched: isEnrolled ? v.is_watched : false
-    }));
+    const formatTime = (seconds) => {
+      if (!seconds) return "00:00";
+      const mins = Math.floor(seconds / 60);
+      const secs = seconds % 60;
+      return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
+    };
+    
+    const videos = videoData.map(v => {
+      const progress = progressMap[v.id] || { completed: false, watched_seconds: 0 };
+      const videoProgress = v.duration_seconds > 0 ? Math.floor((progress.watched_seconds / v.duration_seconds) * 100) : 0;
+      return {
+        id: v.id,
+        title: v.title,
+        videoUrl: isEnrolled ? v.video_url : null,
+        bannerUrl: v.banner_url,
+        durationSeconds: v.duration_seconds,
+        duration: formatTime(v.duration_seconds),
+        watchedSeconds: isEnrolled ? progress.watched_seconds : 0,
+        watchedTime: isEnrolled ? formatTime(progress.watched_seconds) : "00:00",
+        progress: isEnrolled ? videoProgress : 0,
+        isWatched: isEnrolled ? progress.completed : false
+      };
+    });
 
-    return res.status(200).json({ videos });
+    const totalDurationSeconds = videoData.reduce((sum, v) => sum + (v.duration_seconds || 0), 0);
+    const totalWatchedSeconds = isEnrolled ? Object.values(progressMap).reduce((sum, p) => sum + (p.watched_seconds || 0), 0) : 0;
+    const overallProgress = totalDurationSeconds > 0 ? Math.floor((totalWatchedSeconds / totalDurationSeconds) * 100) : 0;
+
+    return res.status(200).json({ 
+      name: videoData[0]?.package_name || '',
+      description: videoData[0]?.package_description || '',
+      videos,
+      overall: {
+        totalDurationSeconds,
+        totalDuration: formatTime(totalDurationSeconds),
+        totalWatchedSeconds,
+        totalWatchedTime: formatTime(totalWatchedSeconds),
+        progress: overallProgress,
+        completedVideos: videos.filter(v => v.isWatched).length,
+        totalVideos: videos.length
+      }
+    });
   } catch (error) {
     console.error("getPackageVideos error:", error);
     return res.status(500).json({ message: "Server error", error: error.message });

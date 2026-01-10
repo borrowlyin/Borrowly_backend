@@ -6,6 +6,7 @@ const { markVideoCompleted, getTrainingPackages, getPackageVideos } = require(".
 router.get("/videos", authMiddleware, getTrainingVideos);
 router.post("/video-complete", authMiddleware, markVideoComplete);
 router.post("/mark-video-completed", markVideoCompleted);
+router.post("/video/progress", markVideoCompleted);
 
 // Package routes (using guide_code)
 router.get("/packages/:guide_code", getTrainingPackages);

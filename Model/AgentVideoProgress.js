@@ -32,6 +32,11 @@ const AgentVideoProgress = sequelize.define("AgentVideoProgress", {
     type: DataTypes.DATE,
     allowNull: true,
   },
+  watched_seconds: {
+    type: DataTypes.INTEGER,
+    defaultValue: 0,
+    allowNull: false,
+  },
   created_at: {
     type: DataTypes.DATE,
     defaultValue: DataTypes.NOW,
