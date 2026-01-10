@@ -1,10 +1,17 @@
 const crypto = require("crypto");
 const { Op } = require("sequelize");
+const sequelize = require("../config/db");
 const { generateSignedUploadUrl } = require("../utils/GCP/UploadURLgeneration");
 const AgentRegistration = require("../Model/Agent");
 const AgentSubscription = require("../Model/AgentSubscription");
-const { generateGuideCode, detectIdType } = require("../utils/Helder/agentHelpers");
-const {transferAgentFiles} = require('../utils/GCP/UploadURLgeneration')
+const TrainingSeason = require("../Model/TrainingSeason");
+const TrainingVideo = require("../Model/TrainingVideo");
+const AgentVideoProgress = require("../Model/AgentVideoProgress");
+const {
+  generateGuideCode,
+  detectIdType,
+} = require("../utils/Helder/agentHelpers");
+const { transferAgentFiles } = require("../utils/GCP/UploadURLgeneration");
 const OtpChangeRequest = require("../Model/OtpRequestModel");
 const OtpMailTemplate = require("../utils/MailTemplets/OtpMailtemplete");
 const bcrypt = require("bcrypt");
@@ -14,6 +21,87 @@ const agentApprovalTemplate = require("../utils/MailTemplets/agentApprovalTempla
 const transporter = require("../config/mailer");
 const OtpMailtemplete = require("../utils/MailTemplets/OtpMailtemplete");
 
+// Helper function to calculate course completion
+const calculateCourseCompletion = async (agentId, subscriptionPlan) => {
+  if (!subscriptionPlan) {
+    return {
+      subscription_plan: null,
+      allowed_seasons: 0,
+      total_required_videos: 0,
+      completed_videos: 0,
+      isCourseCompleted: false,
+    };
+  }
+
+  // Determine allowed seasons based on subscription plan
+  const allowedSeasons =
+    {
+      BASIC: 1,
+      STANDARD: 2,
+      PREMIUM: 3,
+    }[subscriptionPlan] || 0;
+
+  try {
+    // Get total required videos using raw query
+    const [totalResult] = await sequelize.query(
+      `
+      SELECT COUNT(*) as count 
+      FROM training_videos tv 
+      JOIN training_seasons ts ON tv.season_id = ts.id 
+      WHERE ts."order" <= :allowedSeasons 
+      AND ts.is_active = true 
+      AND tv.is_active = true
+    `,
+      {
+        replacements: { allowedSeasons },
+        type: sequelize.QueryTypes.SELECT,
+      }
+    );
+
+    const totalRequiredVideos = parseInt(totalResult.count);
+
+    // Get completed videos using raw query
+    const [completedResult] = await sequelize.query(
+      `
+      SELECT COUNT(*) as count 
+      FROM agent_video_progress avp 
+      JOIN training_videos tv ON avp.video_id = tv.id 
+      JOIN training_seasons ts ON tv.season_id = ts.id 
+      WHERE avp.agent_id = :agentId 
+      AND avp.completed = true 
+      AND ts."order" <= :allowedSeasons 
+      AND ts.is_active = true 
+      AND tv.is_active = true
+    `,
+      {
+        replacements: { agentId, allowedSeasons },
+        type: sequelize.QueryTypes.SELECT,
+      }
+    );
+
+    const completedVideos = parseInt(completedResult.count);
+    const isCourseCompleted =
+      totalRequiredVideos > 0 && completedVideos === totalRequiredVideos;
+
+    return {
+      subscription_plan: subscriptionPlan,
+      allowed_seasons: allowedSeasons,
+      total_required_videos: totalRequiredVideos,
+      completed_videos: completedVideos,
+      isCourseCompleted,
+    };
+  } catch (error) {
+    console.error("Error calculating course completion:", error);
+    return {
+      subscription_plan: subscriptionPlan,
+      allowed_seasons: allowedSeasons,
+      total_required_videos: 0,
+      completed_videos: 0,
+      isCourseCompleted: false,
+    };
+  }
+};
+
 exports.AgentKycDocUpload = async (req, res) => {
   try {
     const randomUserId = crypto.randomUUID();
@@ -21,8 +109,9 @@ exports.AgentKycDocUpload = async (req, res) => {
 
     const signedUrls = {};
     for (const doc of documents) {
-      const { uploadUrl,publicUrl, objectName } = await generateSignedUploadUrl(`${randomUserId}/${doc}`, "bin");
-      signedUrls[doc] = { uploadUrl,publicUrl, objectName, fileExt: "bin" };
+      const { uploadUrl, publicUrl, objectName } =
+        await generateSignedUploadUrl(`${randomUserId}/${doc}`, "bin");
+      signedUrls[doc] = { uploadUrl, publicUrl, objectName, fileExt: "bin" };
     }
 
     res.status(200).json({ generatedUserId: randomUserId, signedUrls });
@@ -44,8 +133,8 @@ exports.AgentExists = async (req, res) => {
       whereClause = {
         [Op.or]: [
           { email: String(email).trim() },
-          { phone: String(mobile).trim() }
-        ]
+          { phone: String(mobile).trim() },
+        ],
       };
     } else if (email) {
       whereClause = { email: String(email).trim() };
@@ -54,29 +143,51 @@ exports.AgentExists = async (req, res) => {
     }
 
     const agent = await AgentRegistration.findOne({ where: whereClause });
-  
+
     if (agent) {
-      return res.status(200).json({ exists: true, message: "Agent already exists" });
+      return res
+        .status(200)
+        .json({ exists: true, message: "Agent already exists" });
     } else {
-      return res.status(200).json({ exists: false, message: "Agent does not exist" });
+      return res
+        .status(200)
+        .json({ exists: false, message: "Agent does not exist" });
     }
   } catch (err) {
-    return res.status(500).json({ message: "Server error", error: err.message });
+    return res
+      .status(500)
+      .json({ message: "Server error", error: err.message });
   }
 };
 
 exports.AgentRegisteration = async (req, res) => {
   try {
-    const {fullName,email,mobile,password,professionType,GovtID,doorNo,state,City,pincode,generatedUserId,Referred,AadharURL,PanURL,ProfileURL} = req.body;
+    const {
+      fullName,
+      email,
+      mobile,
+      password,
+      professionType,
+      GovtID,
+      doorNo,
+      state,
+      City,
+      pincode,
+      generatedUserId,
+      Referred,
+      AadharURL,
+      PanURL,
+      ProfileURL,
+    } = req.body;
 
     if (!fullName || !mobile || !email || !password) {
       return res.status(400).json({ message: "Missing required fields" });
     }
 
-    const hashedPassword = await bcrypt.hash(password, 10)
+    const hashedPassword = await bcrypt.hash(password, 10);
     const guide_code = generateGuideCode(fullName, mobile);
     const id_type = detectIdType(GovtID);
-    const documents = {generatedUserId};
+    const documents = { generatedUserId };
     const approval = false;
 
     const agent = await AgentRegistration.create({
@@ -85,13 +196,13 @@ exports.AgentRegisteration = async (req, res) => {
       email,
       password: hashedPassword,
       professional_type: professionType || null,
-      id_type,               
+      id_type,
       id_number: GovtID || null,
       door_no: doorNo || null,
       state: state || null,
       city: City || null,
       pin_code: pincode || null,
-      documents,            
+      documents,
       guide_code,
       referral_code: Referred || null,
       referred_by: Referred || null,
@@ -100,7 +211,7 @@ exports.AgentRegisteration = async (req, res) => {
       approval,
       AadharURL,
       PanURL,
-      ProfileURL      
+      ProfileURL,
     });
 
     return res.status(201).json({
@@ -113,17 +224,20 @@ exports.AgentRegisteration = async (req, res) => {
     });
   } catch (err) {
     console.error("AgentRegisteration error:", err);
-    return res.status(500).json({ message: "Server error", error: err.message });
+    return res
+      .status(500)
+      .json({ message: "Server error", error: err.message });
   }
 };
-
 
 exports.AgentLogin = async (req, res) => {
   try {
     const { email, password } = req.body;
 
     if (!email || !password) {
-      return res.status(400).json({ message: "Email and password are required" });
+      return res
+        .status(400)
+        .json({ message: "Email and password are required" });
     }
 
     const agent = await AgentRegistration.findOne({ where: { email } });
@@ -132,12 +246,12 @@ exports.AgentLogin = async (req, res) => {
     }
 
     const subscription = await AgentSubscription.findOne({
-      where: { 
+      where: {
         agent_id: agent.id,
-        payment_status: 'SUCCESS'
-      }
+        payment_status: "SUCCESS",
+      },
     });
-    console.log('Agent subscription:', subscription);
+    console.log("Agent subscription:", subscription);
 
     if (!agent.approval) {
       return res.status(403).json({
@@ -151,18 +265,25 @@ exports.AgentLogin = async (req, res) => {
     }
 
     const isSubscribed = !!subscription;
-    console.log('isSubscribed:', isSubscribed);
-    
+    console.log("isSubscribed:", isSubscribed);
+
+    // Calculate course completion based on subscription plan
+    const courseCompletion = await calculateCourseCompletion(
+      agent.id,
+      subscription?.plan || null
+    );
+    console.log("Course completion:", courseCompletion);
+
     const token = jwt.sign(
-      { 
+      {
         id: agent.id,
         guide_code: agent.guide_code,
-        email: agent.email 
+        email: agent.email,
       },
       process.env.JWT_SECRET,
-      { expiresIn: '24h' }
+      { expiresIn: "24h" }
     );
-    
+
     const safeAgent = {
       guide_code: agent.guide_code,
       full_name: agent.full_name,
@@ -170,8 +291,10 @@ exports.AgentLogin = async (req, res) => {
       email: agent.email,
       approval: agent.approval,
       isSubscribed,
+      ...courseCompletion,
       token,
     };
+    console.log(safeAgent);
 
     return res.status(200).json({
       message: "Login successful",
@@ -179,14 +302,15 @@ exports.AgentLogin = async (req, res) => {
     });
   } catch (error) {
     console.error("AgentLogin error:", error);
-    return res.status(500).json({ message: "Server error", error: error.message });
+    return res
+      .status(500)
+      .json({ message: "Server error", error: error.message });
   }
 };
 
 const OTP_LENGTH = 6;
-const OTP_TTL_MINUTES = 10; 
+const OTP_TTL_MINUTES = 10;
 const BCRYPT_ROUNDS = 10;
-
 
 exports.passwordResetReqest = async (req, res) => {
   try {
@@ -196,11 +320,13 @@ exports.passwordResetReqest = async (req, res) => {
     }
 
     const agent = await AgentRegistration.findOne({ where: { email } });
-    const username = agent?.full_name
+    const username = agent?.full_name;
     if (!agent) {
       return res.status(404).json({ message: "Agent not found" });
     }
-    const rawOtp = String(Math.floor(Math.random() * Math.pow(10, OTP_LENGTH))).padStart(OTP_LENGTH, "0");
+    const rawOtp = String(
+      Math.floor(Math.random() * Math.pow(10, OTP_LENGTH))
+    ).padStart(OTP_LENGTH, "0");
 
     const otpHash = await bcrypt.hash(rawOtp, BCRYPT_ROUNDS);
 
@@ -209,36 +335,37 @@ exports.passwordResetReqest = async (req, res) => {
       {
         where: {
           email,
-          expires_at: { [Op.gt]: new Date() }, 
-        }
+          expires_at: { [Op.gt]: new Date() },
+        },
       }
     );
 
     const expiresAt = new Date(Date.now() + OTP_TTL_MINUTES * 60 * 1000);
 
     transporter.sendMail({
-       from: `"Borrowly Support (No-Reply)" <no-reply@borrowly.in>`,
-       to: email,
-       subject: "Your Borrowly OTP Code",
-       html: OtpMailtemplete(username, rawOtp),
-     });
-   
+      from: `"Borrowly Support (No-Reply)" <no-reply@borrowly.in>`,
+      to: email,
+      subject: "Your Borrowly OTP Code",
+      html: OtpMailtemplete(username, rawOtp),
+    });
+
     await OtpChangeRequest.create({
       email,
       otp_hash: otpHash,
       expires_at: expiresAt,
-      created_at: new Date()
+      created_at: new Date(),
     });
 
     return res.status(200).json({
-      message: "OTP generated and stored. Send it to the user via email/SMS."
+      message: "OTP generated and stored. Send it to the user via email/SMS.",
     });
   } catch (error) {
     console.error("passwordReset error:", error);
-    return res.status(500).json({ message: "Server error", error: error.message });
+    return res
+      .status(500)
+      .json({ message: "Server error", error: error.message });
   }
 };
-
 
 exports.verifyPasswordResetOtp = async (req, res) => {
   try {
@@ -250,13 +377,17 @@ exports.verifyPasswordResetOtp = async (req, res) => {
     const otpRequest = await OtpChangeRequest.findOne({
       where: {
         email,
-        expires_at: { [Op.gt]: new Date() }
+        expires_at: { [Op.gt]: new Date() },
       },
-      order: [["created_at", "DESC"]]
+      order: [["created_at", "DESC"]],
     });
 
     if (!otpRequest) {
-      return res.status(404).json({ message: "No valid OTP found (may be expired or not requested)" });
+      return res
+        .status(404)
+        .json({
+          message: "No valid OTP found (may be expired or not requested)",
+        });
     }
 
     const match = await bcrypt.compare(String(otp), otpRequest.otp_hash);
@@ -267,7 +398,9 @@ exports.verifyPasswordResetOtp = async (req, res) => {
     return res.status(200).json({ message: "OTP verified" });
   } catch (error) {
     console.error("verifyPasswordResetOtp error:", error);
-    return res.status(500).json({ message: "Server error", error: error.message });
+    return res
+      .status(500)
+      .json({ message: "Server error", error: error.message });
   }
 };
 
@@ -275,19 +408,25 @@ exports.resetPasswordWithOtp = async (req, res) => {
   try {
     const { email, otp, newPassword } = req.body;
     if (!email || !otp || !newPassword) {
-      return res.status(400).json({ message: "Email, OTP and newPassword are required" });
+      return res
+        .status(400)
+        .json({ message: "Email, OTP and newPassword are required" });
     }
 
     const otpRequest = await OtpChangeRequest.findOne({
       where: {
         email,
-        expires_at: { [Op.gt]: new Date() }
+        expires_at: { [Op.gt]: new Date() },
       },
-      order: [["created_at", "DESC"]]
+      order: [["created_at", "DESC"]],
     });
 
     if (!otpRequest) {
-      return res.status(404).json({ message: "No valid OTP found (may be expired or not requested)" });
+      return res
+        .status(404)
+        .json({
+          message: "No valid OTP found (may be expired or not requested)",
+        });
     }
 
     const match = await bcrypt.compare(String(otp), otpRequest.otp_hash);
@@ -302,17 +441,20 @@ exports.resetPasswordWithOtp = async (req, res) => {
     );
 
     if (!updatedCount) {
-      return res.status(404).json({ message: "Agent not found to update password" });
+      return res
+        .status(404)
+        .json({ message: "Agent not found to update password" });
     }
 
     await otpRequest.update({ expires_at: new Date() });
     return res.status(200).json({ message: "Password reset successful" });
   } catch (error) {
     console.error("resetPasswordWithOtp error:", error);
-    return res.status(500).json({ message: "Server error", error: error.message });
+    return res
+      .status(500)
+      .json({ message: "Server error", error: error.message });
   }
 };
-
 
 exports.referraledAgents = async (req, res) => {
   try {
@@ -328,7 +470,9 @@ exports.referraledAgents = async (req, res) => {
     });
 
     if (!referrer) {
-      return res.status(404).json({ message: "Invalid guide_code — referrer not found" });
+      return res
+        .status(404)
+        .json({ message: "Invalid guide_code — referrer not found" });
     }
 
     const agents = await AgentRegistration.findAll({
@@ -339,10 +483,9 @@ exports.referraledAgents = async (req, res) => {
 
     return res.status(200).json({
       referrer: {
-        name: referrer.full_name
-      }
+        name: referrer.full_name,
+      },
     });
-
   } catch (error) {
     return res.status(500).json({
       message: "Server error",
@@ -350,7 +493,6 @@ exports.referraledAgents = async (req, res) => {
     });
   }
 };
-
 
 exports.listNewAgentsShort = async (req, res) => {
   try {
@@ -361,32 +503,32 @@ exports.listNewAgentsShort = async (req, res) => {
     // Prepare filter
     let where = {};
     if (req.query.approval === "true") {
-      where.approval = true;       // only approved
+      where.approval = true; // only approved
     } else if (req.query.approval === "false") {
-      where.approval = false;      // only pending
+      where.approval = false; // only pending
     }
     // else fetch all (no approval filter)
 
     const attributes = [
-      'id',
-      'full_name',
-      'phone',
-      'email',
-      'professional_type',
-      'state',
-      'created_at',
-      'approval'
+      "id",
+      "full_name",
+      "phone",
+      "email",
+      "professional_type",
+      "state",
+      "created_at",
+      "approval",
     ];
 
     const { count, rows } = await AgentRegistration.findAndCountAll({
       where,
       attributes,
-      order: [['created_at', 'DESC']],
+      order: [["created_at", "DESC"]],
       limit,
-      offset
+      offset,
     });
 
-    const agents = rows.map(r => r.toJSON());
+    const agents = rows.map((r) => r.toJSON());
     const totalPages = Math.ceil(count / limit);
 
     return res.status(200).json({
@@ -394,53 +536,53 @@ exports.listNewAgentsShort = async (req, res) => {
         totalItems: count,
         totalPages,
         currentPage: page,
-        limit
+        limit,
       },
-      agents
+      agents,
     });
   } catch (err) {
-    console.error('listNewAgentsShort error:', err);
-    return res.status(500).json({ message: 'Server error', error: err.message });
+    console.error("listNewAgentsShort error:", err);
+    return res
+      .status(500)
+      .json({ message: "Server error", error: err.message });
   }
 };
-
-
 
 exports.getAgentDetails = async (req, res) => {
   try {
     const id = req.params.id;
 
     if (!id) {
-      return res.status(400).json({ message: 'Agent id is required' });
+      return res.status(400).json({ message: "Agent id is required" });
     }
 
     const attributes = [
-      'id',
-      'full_name',
-      'phone',
-      'email',
-      'professional_type',
-      'id_type',
-      'id_number',
-      'door_no',
-      'state',
-      'city',
-      'pin_code',
-      'documents',
-      'guide_code',
-      'referred_by',
-      'created_at',
-      'modified_at',
-      'approval',
-      'AadharURL',
-      'PanURL',
-      'ProfileURL'
+      "id",
+      "full_name",
+      "phone",
+      "email",
+      "professional_type",
+      "id_type",
+      "id_number",
+      "door_no",
+      "state",
+      "city",
+      "pin_code",
+      "documents",
+      "guide_code",
+      "referred_by",
+      "created_at",
+      "modified_at",
+      "approval",
+      "AadharURL",
+      "PanURL",
+      "ProfileURL",
     ];
 
     const agent = await AgentRegistration.findByPk(id, { attributes });
 
     if (!agent) {
-      return res.status(404).json({ message: 'Agent not found' });
+      return res.status(404).json({ message: "Agent not found" });
     }
 
     const result = agent.toJSON();
@@ -448,11 +590,12 @@ exports.getAgentDetails = async (req, res) => {
 
     return res.status(200).json({ agent: result });
   } catch (err) {
-    console.error('getAgentDetails error:', err);
-    return res.status(500).json({ message: 'Server error', error: err.message });
+    console.error("getAgentDetails error:", err);
+    return res
+      .status(500)
+      .json({ message: "Server error", error: err.message });
   }
 };
-
 
 // Update Agent Approval Status (Boolean)
 // Update Agent Approval Status (Boolean)
@@ -480,7 +623,10 @@ exports.updateAgentApproval = async (req, res) => {
       subject: approval
         ? "Your Borrowly Agent Application is Approved!"
         : "Update on Your Borrowly Agent Application",
-      html: agentApprovalTemplate(agent.full_name, approval ? "approved" : "rejected"),
+      html: agentApprovalTemplate(
+        agent.full_name,
+        approval ? "approved" : "rejected"
+      ),
       replyTo: "support@borrowly.in", // optional
     };
 
@@ -493,7 +639,9 @@ exports.updateAgentApproval = async (req, res) => {
     }
 
     return res.status(200).json({
-      message: `Agent approval status updated to ${approval ? "approved" : "not approved"}`,
+      message: `Agent approval status updated to ${
+        approval ? "approved" : "not approved"
+      }`,
       agent: {
         id: agent.id,
         full_name: agent.full_name,
@@ -504,13 +652,11 @@ exports.updateAgentApproval = async (req, res) => {
     });
   } catch (err) {
     console.error("updateAgentApproval error:", err);
-    return res.status(500).json({ message: "Server error", error: err.message });
+    return res
+      .status(500)
+      .json({ message: "Server error", error: err.message });
   }
 };
-
-
-
-
 
 exports.deleteAgentWithRegretMail = async (req, res) => {
   try {
@@ -550,5 +696,73 @@ exports.deleteAgentWithRegretMail = async (req, res) => {
       message: "Server error while deleting agent",
       error: err.message,
     });
+  }
+};
+
+exports.markVideoCompleted = async (req, res) => {
+  try {
+    const { agent_id, video_id } = req.body;
+
+    if (!agent_id || !video_id) {
+      return res
+        .status(400)
+        .json({ message: "Agent ID and Video ID are required" });
+    }
+
+    const [progress, created] = await AgentVideoProgress.upsert({
+      agent_id,
+      video_id,
+      completed: true,
+      completed_at: new Date(),
+    });
+
+    return res.status(200).json({
+      message: "Video marked as completed",
+      progress,
+    });
+  } catch (error) {
+    console.error("markVideoCompleted error:", error);
+    return res
+      .status(500)
+      .json({ message: "Server error", error: error.message });
+  }
+};
+
+exports.getAgentProfile = async (req, res) => {
+  try {
+    const { agent_id } = req.params;
+
+    const agent = await AgentRegistration.findByPk(agent_id);
+    if (!agent) {
+      return res.status(404).json({ message: "Agent not found" });
+    }
+
+    const subscription = await AgentSubscription.findOne({
+      where: {
+        agent_id: agent.id,
+        payment_status: "SUCCESS",
+      },
+    });
+
+    const courseCompletion = await calculateCourseCompletion(
+      agent.id,
+      subscription?.plan || null
+    );
+
+    return res.status(200).json({
+      message: "Agent profile retrieved successfully",
+      agent: {
+        guide_code: agent.guide_code,
+        full_name: agent.full_name,
+        email: agent.email,
+        isSubscribed: !!subscription,
+        ...courseCompletion,
+      },
+    });
+  } catch (error) {
+    console.error("getAgentProfile error:", error);
+    return res
+      .status(500)
+      .json({ message: "Server error", error: error.message });
   }
 };
