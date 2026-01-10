@@ -7,9 +7,9 @@ router.get("/videos", authMiddleware, getTrainingVideos);
 router.post("/video-complete", authMiddleware, markVideoComplete);
 router.post("/mark-video-completed", markVideoCompleted);
 
-// Package routes
-router.get("/packages/:agent_id", getTrainingPackages);
-router.get("/packages/:agent_id/:package_type", getPackageVideos);
+// Package routes (using guide_code)
+router.get("/packages/:guide_code", getTrainingPackages);
+router.get("/packages/:guide_code/:package_type", getPackageVideos);
 
 router.get("/test-status/:email", async (req, res) => {
   try {

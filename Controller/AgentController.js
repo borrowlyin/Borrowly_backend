@@ -684,16 +684,21 @@ exports.deleteAgentWithRegretMail = async (req, res) => {
 
 exports.markVideoCompleted = async (req, res) => {
   try {
-    const { agent_id, video_id } = req.body;
+    const { guide_code, video_id } = req.body;
 
-    if (!agent_id || !video_id) {
+    if (!guide_code || !video_id) {
       return res
         .status(400)
-        .json({ message: "Agent ID and Video ID are required" });
+        .json({ message: "Guide code and Video ID are required" });
+    }
+
+    const agent = await AgentRegistration.findOne({ where: { guide_code } });
+    if (!agent) {
+      return res.status(404).json({ message: "Agent not found" });
     }
 
     const [progress, created] = await AgentVideoProgress.upsert({
-      agent_id,
+      agent_id: agent.id,
       video_id,
       completed: true,
       completed_at: new Date(),
@@ -754,11 +759,11 @@ exports.getAgentProfile = async (req, res) => {
 
 exports.getTrainingPackages = async (req, res) => {
   try {
-    const { agent_id } = req.params;
+    const { guide_code } = req.params;
     console.log('\n=== GET TRAINING PACKAGES ===');
-    console.log('Agent ID:', agent_id);
+    console.log('Guide Code:', guide_code);
     
-    const agent = await AgentRegistration.findByPk(agent_id);
+    const agent = await AgentRegistration.findOne({ where: { guide_code } });
     if (!agent) {
       console.log('❌ Agent not found');
       return res.status(404).json({ message: "Agent not found" });
@@ -810,7 +815,7 @@ exports.getTrainingPackages = async (req, res) => {
           JOIN agent_video_progress avp ON tv.id = avp.video_id
           WHERE tv.package_type = :packageType AND avp.agent_id = :agentId AND avp.completed = true
         `, {
-          replacements: { packageType: pkg.package_type, agentId: agent_id },
+          replacements: { packageType: pkg.package_type, agentId: agent.id },
           type: sequelize.QueryTypes.SELECT
         });
         totalWatched = parseInt(watched[0].total);
@@ -840,9 +845,9 @@ exports.getTrainingPackages = async (req, res) => {
 
 exports.getPackageVideos = async (req, res) => {
   try {
-    const { agent_id, package_type } = req.params;
+    const { guide_code, package_type } = req.params;
     
-    const agent = await AgentRegistration.findByPk(agent_id);
+    const agent = await AgentRegistration.findOne({ where: { guide_code } });
     if (!agent) {
       return res.status(404).json({ message: "Agent not found" });
     }
@@ -869,7 +874,7 @@ exports.getPackageVideos = async (req, res) => {
       WHERE tv.package_type = :packageType
       ORDER BY tv.video_order
     `, {
-      replacements: { agentId: agent_id, packageType: package_type },
+      replacements: { agentId: agent.id, packageType: package_type },
       type: sequelize.QueryTypes.SELECT
     });
     
