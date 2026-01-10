@@ -2,11 +2,13 @@ const crypto = require("crypto");
 const { Op } = require("sequelize");
 const { generateSignedUploadUrl } = require("../utils/GCP/UploadURLgeneration");
 const AgentRegistration = require("../Model/Agent");
+const AgentSubscription = require("../Model/AgentSubscription");
 const { generateGuideCode, detectIdType } = require("../utils/Helder/agentHelpers");
 const {transferAgentFiles} = require('../utils/GCP/UploadURLgeneration')
 const OtpChangeRequest = require("../Model/OtpRequestModel");
 const OtpMailTemplate = require("../utils/MailTemplets/OtpMailtemplete");
 const bcrypt = require("bcrypt");
+const jwt = require("jsonwebtoken");
 const agentApprovalTemplate = require("../utils/MailTemplets/agentApprovalTemplate");
 
 const transporter = require("../config/mailer");
@@ -129,6 +131,14 @@ exports.AgentLogin = async (req, res) => {
       return res.status(401).json({ message: "Invalid email or password" });
     }
 
+    const subscription = await AgentSubscription.findOne({
+      where: { 
+        agent_id: agent.id,
+        payment_status: 'SUCCESS'
+      }
+    });
+    console.log('Agent subscription:', subscription);
+
     if (!agent.approval) {
       return res.status(403).json({
         message: "Your account is awaiting approval. Please contact support.",
@@ -140,12 +150,27 @@ exports.AgentLogin = async (req, res) => {
       return res.status(401).json({ message: "Invalid email or password" });
     }
 
+    const isSubscribed = !!subscription;
+    console.log('isSubscribed:', isSubscribed);
+    
+    const token = jwt.sign(
+      { 
+        id: agent.id,
+        guide_code: agent.guide_code,
+        email: agent.email 
+      },
+      process.env.JWT_SECRET,
+      { expiresIn: '24h' }
+    );
+    
     const safeAgent = {
       guide_code: agent.guide_code,
       full_name: agent.full_name,
       phone: agent.phone,
       email: agent.email,
       approval: agent.approval,
+      isSubscribed,
+      token,
     };
 
     return res.status(200).json({
