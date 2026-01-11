@@ -682,6 +682,86 @@ exports.deleteAgentWithRegretMail = async (req, res) => {
   }
 };
 
+exports.completeVideo = async (req, res) => {
+  try {
+    const { id } = req.body;
+
+    if (!id) {
+      return res.status(400).json({ message: "Progress ID is required" });
+    }
+
+    const result = await sequelize.query(`
+      WITH updated_progress AS (
+        UPDATE agent_video_progress 
+        SET 
+          completed = true,
+          completed_at = NOW(),
+          watched_seconds = (SELECT duration_seconds FROM training_videos WHERE id = agent_video_progress.video_id)
+        WHERE id = :id
+        RETURNING *
+      ),
+      package_completion AS (
+        SELECT 
+          COUNT(*) as total_videos,
+          COUNT(CASE WHEN avp.completed = true THEN 1 END) as completed_videos
+        FROM training_videos tv
+        LEFT JOIN agent_video_progress avp ON tv.id = avp.video_id AND avp.agent_id = (SELECT agent_id FROM updated_progress)
+        WHERE tv.package_type = (SELECT package_type FROM training_videos WHERE id = (SELECT video_id FROM updated_progress))
+      )
+      SELECT 
+        up.*,
+        CASE WHEN pc.total_videos = pc.completed_videos THEN true ELSE false END as is_completed_all_episodes
+      FROM updated_progress up, package_completion pc;
+    `, {
+      replacements: { id },
+      type: sequelize.QueryTypes.SELECT
+    });
+
+    if (!result.length) {
+      return res.status(404).json({ message: "Progress record not found" });
+    }
+
+    return res.status(200).json({
+      message: "Video marked as completed",
+      progress: result[0],
+      isCompletedAllEpisodes: result[0].is_completed_all_episodes
+    });
+  } catch (error) {
+    console.error("completeVideo error:", error);
+    return res.status(500).json({ message: "Server error", error: error.message });
+  }
+};
+
+exports.startVideoProgress = async (req, res) => {
+  try {
+    const { guide_code, video_id } = req.body;
+
+    if (!guide_code || !video_id) {
+      return res.status(400).json({ message: "Guide code and Video ID are required" });
+    }
+
+    const result = await sequelize.query(`
+      INSERT INTO agent_video_progress (agent_id, video_id, watched_seconds, completed, created_at)
+      SELECT ar.id, :videoId, 0, false, NOW()
+      FROM agent_registration ar
+      WHERE ar.guide_code = :guideCode
+      ON CONFLICT (agent_id, video_id) DO NOTHING
+      RETURNING *;
+    `, {
+      replacements: { guideCode: guide_code, videoId: video_id },
+      type: sequelize.QueryTypes.SELECT
+    });
+
+    return res.status(200).json({
+      message: "Video progress started",
+      progress: result[0] || { message: "Progress already exists" }
+    });
+  } catch (error) {
+    console.error("startVideoProgress error:", error);
+    return res.status(500).json({ message: "Server error", error: error.message });
+  }
+};
+
 exports.markVideoCompleted = async (req, res) => {
   try {
     const { guide_code, video_id, watched_seconds } = req.body;

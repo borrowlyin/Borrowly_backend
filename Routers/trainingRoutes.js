@@ -1,12 +1,14 @@
 const express = require("express");
 const router = express.Router();
 const { authMiddleware, getTrainingVideos, markVideoComplete } = require("../Controller/trainingController");
-const { markVideoCompleted, getTrainingPackages, getPackageVideos } = require("../Controller/AgentController");
+const { markVideoCompleted, getTrainingPackages, getPackageVideos, startVideoProgress, completeVideo } = require("../Controller/AgentController");
 
 router.get("/videos", authMiddleware, getTrainingVideos);
 router.post("/video-complete", authMiddleware, markVideoComplete);
 router.post("/mark-video-completed", markVideoCompleted);
 router.post("/video/progress", markVideoCompleted);
+router.post("/video/start", startVideoProgress);
+router.post("/video/complete", completeVideo);
 
 // Package routes (using guide_code)
 router.get("/packages/:guide_code", getTrainingPackages);
