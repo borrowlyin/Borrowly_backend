@@ -1,0 +1,17 @@
+# Environment & Secrets
+.env
+*.env
+*.json
+
+# Specific secret files
+Gkey.json
+Gkey.json
+
+# Node modules & logs
+node_modules/
+npm-debug.log
+yarn-error.log
+
+# OS files
+.DS_Store
+Thumbs.db
